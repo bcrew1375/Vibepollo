@@ -330,6 +330,8 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
         )
         for job in ("build-windows", "build-archlinux"):
             for event, ref_type, release, expected in cases:
+                if job == "build-windows" and event == "pull_request":
+                    expected = False  # pr-build.yml builds Windows for pull requests.
                 with self.subTest(job=job, event=event, ref_type=ref_type, release=release):
                     expression = jobs[job]["if"].strip().removeprefix("${{").removesuffix("}}")
                     for name, value in (
@@ -337,6 +339,7 @@ class ReleaseWorkflowSplitTest(unittest.TestCase):
                         ("github.event_name", event),
                         ("github.ref_type", ref_type),
                         ("needs.release-candidate.outputs.should_release", release),
+                        ("vars.SKIP_ARCH_PR_BUILD", ""),
                     ):
                         expression = expression.replace(name, repr(value))
                     expression = expression.replace("!= true", "!= True").replace("||", "or").replace("&&", "and")
@@ -475,13 +478,41 @@ esac
                         ("github.event_name", event),
                         ("github.ref_type", "tag"),
                         ("needs.release-candidate.outputs.should_release", "true"),
+                        ("vars.SKIP_ARCH_PR_BUILD", ""),
                     ):
                         expression = expression.replace(token, repr(value))
                     expression = expression.replace("!= true", "!= True").replace("== true", "== True")
                     expression = " ".join(expression.replace("&&", "and").replace("||", "or").split())
                     actual = eval(expression, {"__builtins__": {}})
+                    expected = active if name == "validate-hosted-linux" else not active
+                    if name == "build-windows" and event == "pull_request":
+                        expected = False  # pr-build.yml builds Windows for pull requests.
                     with self.subTest(event=event, enabled=enabled, job=name):
-                        self.assertEqual(actual, active if name == "validate-hosted-linux" else not active)
+                        self.assertEqual(actual, expected)
+
+    def test_forks_can_skip_pull_request_package_builds(self) -> None:
+        for workflow, job, variable in (
+            ("ci.yml", "build-archlinux", "vars.SKIP_ARCH_PR_BUILD"),
+            ("pr-build.yml", "windows", "vars.SKIP_WINDOWS_PR_BUILD"),
+        ):
+            for event, skip, expected in (
+                ("pull_request", "", True),
+                ("pull_request", "true", False),
+                ("workflow_dispatch", "true", True),
+            ):
+                with self.subTest(job=job, event=event, skip=skip):
+                    expression = load_workflow(workflow)["jobs"][job]["if"].strip()
+                    expression = expression.removeprefix("${{").removesuffix("}}")
+                    for name, value in (
+                        ("inputs.validate_hosted_linux", False),
+                        ("github.event_name", event),
+                        ("github.ref_type", "branch"),
+                        ("needs.release-candidate.outputs.should_release", "false"),
+                        (variable, skip),
+                    ):
+                        expression = expression.replace(name, repr(value))
+                    expression = expression.replace("!= true", "!= True").replace("||", "or").replace("&&", "and")
+                    self.assertEqual(eval(" ".join(expression.split()), {"__builtins__": {}}), expected)
 
     def test_hosted_linux_validation_cannot_sign_install_or_publish(self) -> None:
         wrapper = load_workflow("validate-linux.yml")

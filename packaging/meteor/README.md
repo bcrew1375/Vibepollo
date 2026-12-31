@@ -44,6 +44,10 @@ still needs real desktop streams, controller/input/audio, restart/reconnect and
 Wayland/NVIDIA/AMD user testing. Mixed-GPU capture and encoding require particular
 care; retain the original working executable for comparison.
 
+The **Meteor host (Linux)** workflow does the same on GitHub: start it from the
+Actions tab with a version. It leaves a draft release with both archives and their
+checksums, and lists the size and SHA-256 for Meteor's pin in its summary.
+
 Before release publication, run the relocation and isolated-credential smoke
 checks, inspect the file manifest, prepare a matching source companion, then
 upload both archives plus checksums to a host preview release in

@@ -136,6 +136,13 @@ jobs:
           # Ninja links do not carry GNU make's jobserver. Keep each link's
           # LTO pool bounded instead of spawning nproc workers per link.
           echo 'LTOFLAGS="-flto=1"' >> /etc/makepkg.conf
+          # Pull requests and validation runs only check that the package builds.
+          # Leave link-time optimization and debug symbols to the packages people
+          # install. With the same options, a validation run on the default branch
+          # fills the compiler cache for every pull request.
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" || "$VALIDATION_ONLY" == "true" ]]; then
+            echo 'OPTIONS+=(!lto !debug)' >> /etc/makepkg.conf
+          fi
 
       - name: Verify CUDA release policy
         if: inputs.build_tests
@@ -310,13 +317,15 @@ jobs:
           chown -R builder:builder .linux-cache
           ccache --set-config=base_dir="$GITHUB_WORKSPACE"
 
-      - name: Restore checksum-verified CUDA installer
+      - name: Restore checksum-verified CUDA packages
         id: cuda-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
-          path: pkg/cuda-x86_64.run
-          key: ${{ inputs.cache_namespace }}-cuda-installer-v2-${{ runner.arch }}-${{ steps.toolchain.outputs.abi }}-${{ hashFiles('packaging/linux/Arch/PKGBUILD', 'packaging/linux/patches/**/cuda-12-math_functions.patch', 'scripts/prepare-linux-cuda.sh', 'scripts/seed-linux-package-source.sh', 'scripts/check-linux-partial-cache.sh', 'scripts/build-linux-component-tests.py') }}
+          path: pkg/cuda-*-x86_64.tar.xz
+          key: ${{ inputs.cache_namespace }}-cuda-packages-v1-${{ runner.arch }}-${{ steps.toolchain.outputs.abi }}-${{ hashFiles('packaging/linux/Arch/PKGBUILD', 'packaging/linux/patches/**/cuda-12-math_functions.patch', 'scripts/prepare-linux-cuda.sh', 'scripts/seed-linux-package-source.sh', 'scripts/check-linux-partial-cache.sh', 'scripts/build-linux-component-tests.py') }}
 
+      # ccache compares the compiler and every included header itself, so results
+      # from before an Arch update are safe to restore: only changed files rebuild.
       - name: Restore compiler cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
@@ -324,6 +333,7 @@ jobs:
           key: ${{ inputs.cache_namespace }}-ccache-${{ runner.arch }}-${{ steps.toolchain.outputs.abi }}-${{ hashFiles('packaging/linux/Arch/PKGBUILD', '.github/workflows/ci-archlinux.yml', 'scripts/prepare-linux-cuda.sh', 'scripts/seed-linux-package-source.sh', 'scripts/check-linux-partial-cache.sh', 'scripts/build-linux-component-tests.py') }}-${{ inputs.release_commit }}
           restore-keys: |
             ${{ inputs.cache_namespace }}-ccache-${{ runner.arch }}-${{ steps.toolchain.outputs.abi }}-${{ hashFiles('packaging/linux/Arch/PKGBUILD', '.github/workflows/ci-archlinux.yml', 'scripts/prepare-linux-cuda.sh', 'scripts/seed-linux-package-source.sh', 'scripts/check-linux-partial-cache.sh', 'scripts/build-linux-component-tests.py') }}-
+            ${{ inputs.cache_namespace }}-ccache-${{ runner.arch }}-
 
       - name: Build PKGBUILD
         id: build
@@ -516,11 +526,12 @@ jobs:
           TOOLCHAIN_ABI: ${{ steps.toolchain.outputs.abi }}
           PACKAGE_BUILD_OUTCOME: ${{ steps.build.outcome }}
         run: |
-          bash scripts/check-linux-partial-cache.sh pkg/PKGBUILD pkg/cuda-x86_64.run \
-            packaging/linux/patches/x86_64/cuda-12-math_functions.patch pkg/compiler-cache.log >> "$GITHUB_OUTPUT"
+          bash scripts/check-linux-partial-cache.sh pkg/PKGBUILD \
+            packaging/linux/patches/x86_64/cuda-12-math_functions.patch pkg/compiler-cache.log \
+            pkg/cuda-{nvcc,cudart,cuobjdump}-x86_64.tar.xz >> "$GITHUB_OUTPUT"
           ccache --show-stats
 
-      - name: Save checksum-verified CUDA installer
+      - name: Save checksum-verified CUDA packages
         if: >-
           always() && steps.cuda-cache.outputs.cache-hit != 'true' &&
           ((success() && (github.ref_name == github.event.repository.default_branch ||
@@ -528,14 +539,16 @@ jobs:
            steps.partial-cache.outputs.cuda == 'true')
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
-          path: pkg/cuda-x86_64.run
+          path: pkg/cuda-*-x86_64.tar.xz
           key: ${{ steps.cuda-cache.outputs.cache-primary-key }}
 
+      # GitHub keeps a cache saved by a pull request to that pull request.
       - name: Save compiler cache
         if: >-
           always() &&
           ((success() && (github.ref_name == github.event.repository.default_branch ||
-            (github.event_name == 'workflow_dispatch' && github.event.repository.full_name == github.repository))) ||
+            (github.event_name == 'workflow_dispatch' && github.event.repository.full_name == github.repository) ||
+            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) ||
            steps.partial-cache.outputs.compiler == 'true')
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:

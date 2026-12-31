@@ -18,14 +18,14 @@ def load_workflow(name: str) -> dict:
 
 
 class ArchRepositoryWorkflowTest(unittest.TestCase):
-    def test_cuda_shared_cache_contains_only_versioned_installer_without_fallback(self) -> None:
+    def test_cuda_shared_cache_contains_only_versioned_packages_without_fallback(self) -> None:
         job = load_workflow("ci-archlinux.yml")["jobs"]["build_archlinux"]
         steps = {step.get("name"): step for step in job["steps"]}
-        restore = steps["Restore checksum-verified CUDA installer"]
-        save = steps["Save checksum-verified CUDA installer"]
-        self.assertEqual(restore["with"]["path"], "pkg/cuda-x86_64.run")
-        self.assertEqual(save["with"]["path"], "pkg/cuda-x86_64.run")
-        self.assertIn("-cuda-installer-v2-", restore["with"]["key"])
+        restore = steps["Restore checksum-verified CUDA packages"]
+        save = steps["Save checksum-verified CUDA packages"]
+        self.assertEqual(restore["with"]["path"], "pkg/cuda-*-x86_64.tar.xz")
+        self.assertEqual(save["with"]["path"], "pkg/cuda-*-x86_64.tar.xz")
+        self.assertIn("-cuda-packages-v1-", restore["with"]["key"])
         self.assertNotIn("restore-keys", restore["with"])
         self.assertEqual(save["with"]["key"], "${{ steps.cuda-cache.outputs.cache-primary-key }}")
         # The shared archive never restores the SDK or its receipt into scratch.

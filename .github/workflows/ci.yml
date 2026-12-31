@@ -227,8 +227,10 @@ jobs:
     needs:
       - release-candidate
     # Branch pushes only select candidates. Build release artifacts once, on the tag push.
+    # Pull requests get this same build, with its tests, from pr-build.yml.
     if: >-
       ${{ (github.event_name != 'workflow_dispatch' || inputs.validate_hosted_linux != true) &&
+          github.event_name != 'pull_request' &&
           (github.event_name != 'push' ||
            (github.ref_type == 'tag' && needs.release-candidate.outputs.should_release == 'true')) }}
     permissions:
@@ -258,8 +260,10 @@ jobs:
     needs:
       - release-candidate
     # Match Windows: release preparation must not build packages before the tag push.
+    # A fork that doesn't ship this package can set the SKIP_ARCH_PR_BUILD variable.
     if: >-
       ${{ (github.event_name != 'workflow_dispatch' || inputs.validate_hosted_linux != true) &&
+          (github.event_name != 'pull_request' || vars.SKIP_ARCH_PR_BUILD != 'true') &&
           (github.event_name != 'push' ||
            (github.ref_type == 'tag' && needs.release-candidate.outputs.should_release == 'true')) }}
     permissions:

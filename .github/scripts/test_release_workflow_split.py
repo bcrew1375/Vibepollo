@@ -399,10 +399,13 @@ srcdir="$PWD"
         guard = steps["Verify failed-validation partial cache eligibility"]["if"]
         for requirement in ("failure()", "inputs.validation_only", "workflow_dispatch", "github.event.repository.full_name == github.repository", "steps.build.outcome == 'failure'", "steps.toolchain.outputs.abi != ''"):
             self.assertIn(requirement, guard)
-        for name, output in (("Save checksum-verified CUDA installer", "cuda"), ("Save compiler cache", "compiler")):
+        for name, output in (("Save checksum-verified CUDA packages", "cuda"), ("Save compiler cache", "compiler")):
             self.assertIn("success()", steps[name]["if"])
             self.assertIn("steps.partial-cache.outputs." + output + " == 'true'", steps[name]["if"])
-        cached_paths = "\n".join(steps[name]["with"]["path"] for name in ("Save checksum-verified CUDA installer", "Save compiler cache"))
+        cached_paths = "\n".join(steps[name]["with"]["path"] for name in ("Save checksum-verified CUDA packages", "Save compiler cache"))
+        # A pull request may only keep its own compiler results, never from another repository.
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", steps["Save compiler cache"]["if"])
+        self.assertNotIn("pull_request", steps["Save checksum-verified CUDA packages"]["if"])
         self.assertNotIn("src/build", cached_paths)
         self.assertNotIn("pkg.tar", cached_paths)
 
@@ -585,6 +588,11 @@ esac
         self.assertNotIn('safe.directory="*"', drm_checkout["run"])
         recipe = (ROOT / "packaging/linux/Arch/PKGBUILD").read_text()
         self.assertIn("submodule update --recursive --init --depth 1", recipe)
+        self.assertNotIn("Vulkan-Headers", recipe.split("_skip=()", 1)[1].split("done", 1)[0].split("for ", 1)[1])
+        budget = next(step["run"] for step in arch_workflow["jobs"]["build_archlinux"]["steps"] if step["name"] == "Detect actual build budget")
+        options = budget.split('if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then', 1)[1].split("fi", 1)[0]
+        self.assertIn("OPTIONS+=(!lto !debug)", options)
+        self.assertEqual(budget.count("!lto"), 1)
         self.assertEqual(checkout["with"]["ref"], "${{ inputs.release_commit }}")
 
         arch_text = (ROOT / ".github" / "workflows" / "ci-archlinux.yml").read_text(

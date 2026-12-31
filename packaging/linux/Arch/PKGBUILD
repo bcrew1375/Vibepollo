@@ -106,14 +106,31 @@ if [[ "${_use_cuda::1}" == "d" ]] && pacman -Qi cuda &> /dev/null; then
 fi
 
 if [[ "${_use_cuda::1}" == "t" ]]; then
-  # The pinned CUDA installer requires the libxml2.so.2 ABI.
-  makedepends+=('libxml2-legacy')
   # Build-only toolkit: never follow Arch's rolling CUDA package (13+ drops Pascal).
-  source_x86_64=("cuda-x86_64.run::https://developer.download.nvidia.com/compute/cuda/12.9.1/local_installers/cuda_12.9.1_575.57.08_linux.run")
-  sha256sums_x86_64=('0f6d806ddd87230d2adbe8a6006a9d20144fdbda9de2d6acc677daa5d036417a')
-  source_aarch64=("cuda-aarch64.run::https://developer.download.nvidia.com/compute/cuda/12.9.1/local_installers/cuda_12.9.1_575.57.08_linux_sbsa.run")
-  sha256sums_aarch64=('64f47ab791a76b6889702425e0755385f5fa216c5a9f061875c7deed5f08cdb6')
-  noextract=('cuda-x86_64.run' 'cuda-aarch64.run')
+  # NVIDIA's separate packages instead of its 5.9 GB installer: nvcc, the runtime
+  # and cuobjdump are all this build uses.
+  _cuda_url='https://developer.download.nvidia.com/compute/cuda/redist'
+  source_x86_64=(
+    "cuda-nvcc-x86_64.tar.xz::${_cuda_url}/cuda_nvcc/linux-x86_64/cuda_nvcc-linux-x86_64-12.9.86-archive.tar.xz"
+    "cuda-cudart-x86_64.tar.xz::${_cuda_url}/cuda_cudart/linux-x86_64/cuda_cudart-linux-x86_64-12.9.79-archive.tar.xz"
+    "cuda-cuobjdump-x86_64.tar.xz::${_cuda_url}/cuda_cuobjdump/linux-x86_64/cuda_cuobjdump-linux-x86_64-12.9.82-archive.tar.xz"
+  )
+  sha256sums_x86_64=(
+    '7a1a5b652e5ef85c82b721d10672fc9a2dbaab44e9bd3c65a69517bf53998c35'
+    '1f6ad42d4f530b24bfa35894ccf6b7209d2354f59101fd62ec4a6192a184ce99'
+    'ee0de40e8c18068bfcc53e73510e7e7a1a80555205347940df67fa525d24452f'
+  )
+  source_aarch64=(
+    "cuda-nvcc-aarch64.tar.xz::${_cuda_url}/cuda_nvcc/linux-sbsa/cuda_nvcc-linux-sbsa-12.9.86-archive.tar.xz"
+    "cuda-cudart-aarch64.tar.xz::${_cuda_url}/cuda_cudart/linux-sbsa/cuda_cudart-linux-sbsa-12.9.79-archive.tar.xz"
+    "cuda-cuobjdump-aarch64.tar.xz::${_cuda_url}/cuda_cuobjdump/linux-sbsa/cuda_cuobjdump-linux-sbsa-12.9.82-archive.tar.xz"
+  )
+  sha256sums_aarch64=(
+    '0aa1fce92dbae76c059c27eefb9d0ffb58e1291151e44ff7c7f1fc2dd9376c0d'
+    '8b422a3b2cb8452cb678181b0bf9d7aa7342df168b5319c5488ae3b8514101fc'
+    '2d39ae9309f81a7980df296a93c0e49215c6fb22d316fd9daae211d29a731d27'
+  )
+  noextract=(cuda-{nvcc,cudart,cuobjdump}-{x86_64,aarch64}.tar.xz)
   # NVENC and NvFBC are loaded at runtime from the driver's libnvidia-encode /
   # libnvidia-fbc, so the toolkit is a build-time need only.
   optdepends+=(
@@ -141,10 +158,17 @@ prepare() {
       [[ $(git rev-parse HEAD) == "${_commit}" ]] || { echo 'Extracted source commit mismatch.' >&2; return 1; }
       [[ $(git rev-parse 'HEAD^{tree}') == "${_validation_expected_tree}" ]] || { echo 'Extracted source tree mismatch.' >&2; return 1; }
     fi
-    git -c submodule.fetchJobs="${BUILD_JOBS:-2}" submodule update --recursive --init --depth 1
+    # FFmpeg comes prebuilt. Of the sources it was built from, only the Vulkan
+    # headers are used here, so leave the others (1.4 GB) out.
+    local _skip=() _name
+    for _name in AMF FFmpeg SVT-AV1 Vulkan-Loader nv-codec-headers x264 x265_git; do
+      _skip+=(-c "submodule.third-party/FFmpeg/${_name}.update=none")
+    done
+    git -c submodule.fetchJobs="${BUILD_JOBS:-2}" "${_skip[@]}" submodule update --recursive --init --depth 1
     if [[ "${_use_cuda::1}" == "t" ]]; then
-      bash scripts/prepare-linux-cuda.sh "${srcdir}/cuda-${CARCH}.run" \
-        "${srcdir}/cuda" "packaging/linux/patches/${CARCH}/cuda-12-math_functions.patch"
+      bash scripts/prepare-linux-cuda.sh "${srcdir}/cuda" \
+        "packaging/linux/patches/${CARCH}/cuda-12-math_functions.patch" \
+        "${srcdir}/cuda-"{nvcc,cudart,cuobjdump}"-${CARCH}.tar.xz"
     fi
 }
 

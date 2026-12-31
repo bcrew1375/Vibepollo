@@ -136,9 +136,11 @@ jobs:
           # Ninja links do not carry GNU make's jobserver. Keep each link's
           # LTO pool bounded instead of spawning nproc workers per link.
           echo 'LTOFLAGS="-flto=1"' >> /etc/makepkg.conf
-          # Pull requests only check that the package builds. Leave link-time
-          # optimization and debug symbols to the packages people install.
-          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+          # Pull requests and validation runs only check that the package builds.
+          # Leave link-time optimization and debug symbols to the packages people
+          # install. With the same options, a validation run on the default branch
+          # fills the compiler cache for every pull request.
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" || "$VALIDATION_ONLY" == "true" ]]; then
             echo 'OPTIONS+=(!lto !debug)' >> /etc/makepkg.conf
           fi
 
@@ -322,6 +324,8 @@ jobs:
           path: pkg/cuda-*-x86_64.tar.xz
           key: ${{ inputs.cache_namespace }}-cuda-packages-v1-${{ runner.arch }}-${{ steps.toolchain.outputs.abi }}-${{ hashFiles('packaging/linux/Arch/PKGBUILD', 'packaging/linux/patches/**/cuda-12-math_functions.patch', 'scripts/prepare-linux-cuda.sh', 'scripts/seed-linux-package-source.sh', 'scripts/check-linux-partial-cache.sh', 'scripts/build-linux-component-tests.py') }}
 
+      # ccache compares the compiler and every included header itself, so results
+      # from before an Arch update are safe to restore: only changed files rebuild.
       - name: Restore compiler cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
@@ -329,6 +333,7 @@ jobs:
           key: ${{ inputs.cache_namespace }}-ccache-${{ runner.arch }}-${{ steps.toolchain.outputs.abi }}-${{ hashFiles('packaging/linux/Arch/PKGBUILD', '.github/workflows/ci-archlinux.yml', 'scripts/prepare-linux-cuda.sh', 'scripts/seed-linux-package-source.sh', 'scripts/check-linux-partial-cache.sh', 'scripts/build-linux-component-tests.py') }}-${{ inputs.release_commit }}
           restore-keys: |
             ${{ inputs.cache_namespace }}-ccache-${{ runner.arch }}-${{ steps.toolchain.outputs.abi }}-${{ hashFiles('packaging/linux/Arch/PKGBUILD', '.github/workflows/ci-archlinux.yml', 'scripts/prepare-linux-cuda.sh', 'scripts/seed-linux-package-source.sh', 'scripts/check-linux-partial-cache.sh', 'scripts/build-linux-component-tests.py') }}-
+            ${{ inputs.cache_namespace }}-ccache-${{ runner.arch }}-
 
       - name: Build PKGBUILD
         id: build

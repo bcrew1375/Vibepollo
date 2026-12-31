@@ -403,6 +403,10 @@ srcdir="$PWD"
             self.assertIn("success()", steps[name]["if"])
             self.assertIn("steps.partial-cache.outputs." + output + " == 'true'", steps[name]["if"])
         cached_paths = "\n".join(steps[name]["with"]["path"] for name in ("Save checksum-verified CUDA packages", "Save compiler cache"))
+        # An Arch update must not discard compiler results that ccache can still verify.
+        restore = steps["Restore compiler cache"]["with"]["restore-keys"].splitlines()
+        self.assertEqual(restore[-1], "${{ inputs.cache_namespace }}-ccache-${{ runner.arch }}-")
+        self.assertEqual(workflow["jobs"]["build_archlinux"]["env"]["CCACHE_COMPILERCHECK"], "content")
         # A pull request may only keep its own compiler results, never from another repository.
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", steps["Save compiler cache"]["if"])
         self.assertNotIn("pull_request", steps["Save checksum-verified CUDA packages"]["if"])
@@ -590,7 +594,7 @@ esac
         self.assertIn("submodule update --recursive --init --depth 1", recipe)
         self.assertNotIn("Vulkan-Headers", recipe.split("_skip=()", 1)[1].split("done", 1)[0].split("for ", 1)[1])
         budget = next(step["run"] for step in arch_workflow["jobs"]["build_archlinux"]["steps"] if step["name"] == "Detect actual build budget")
-        options = budget.split('if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then', 1)[1].split("fi", 1)[0]
+        options = budget.split('if [[ "$GITHUB_EVENT_NAME" == "pull_request" || "$VALIDATION_ONLY" == "true" ]]; then', 1)[1].split("fi", 1)[0]
         self.assertIn("OPTIONS+=(!lto !debug)", options)
         self.assertEqual(budget.count("!lto"), 1)
         self.assertEqual(checkout["with"]["ref"], "${{ inputs.release_commit }}")

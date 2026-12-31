@@ -9,6 +9,7 @@
 #include <mutex>
 
 // local includes
+#include "gpu_open.h"
 #include "graphics.h"
 #include "src/file_handler.h"
 #include "src/logging.h"
@@ -341,6 +342,16 @@ namespace gbm {
   device_destroy_fn device_destroy;
   create_device_fn create_device;
 
+  namespace {
+    create_device_fn create_any_device;
+
+    device *create_selected_device(int fd) {
+      return platf::gpu_selection::open_selected([fd] {
+        return create_any_device(fd);
+      });
+    }
+  }  // namespace
+
   int init() {
     static void *handle {nullptr};
     static bool funcs_loaded = false;
@@ -358,12 +369,13 @@ namespace gbm {
 
     std::vector<std::tuple<GLADapiproc *, const char *>> funcs {
       {(GLADapiproc *) &device_destroy, "gbm_device_destroy"},
-      {(GLADapiproc *) &create_device, "gbm_create_device"},
+      {(GLADapiproc *) &create_any_device, "gbm_create_device"},
     };
 
     if (dyn::load(handle, funcs)) {
       return -1;
     }
+    create_device = create_selected_device;
 
     funcs_loaded = true;
     return 0;
@@ -403,10 +415,7 @@ namespace egl {
     return eglGetError() != EGL_SUCCESS;
   }
 
-  /**
-   * @memberof egl::display_t
-   */
-  display_t make_display(std::variant<gbm::gbm_t::pointer, wl_display *, _XDisplay *> native_display) {
+  static display_t open_display(std::variant<gbm::gbm_t::pointer, wl_display *, _XDisplay *> native_display) {
     // Keep initial display creation behind the same lock as the one process-wide
     // initialized-display reload. Once it succeeds, later calls skip the GLAD
     // write and the short initialization-only critical section is harmless.
@@ -495,6 +504,15 @@ namespace egl {
     egl_display_dispatch_loaded = true;
 
     return display;
+  }
+
+  /**
+   * @memberof egl::display_t
+   */
+  display_t make_display(std::variant<gbm::gbm_t::pointer, wl_display *, _XDisplay *> native_display) {
+    return platf::gpu_selection::open_selected([&] {
+      return open_display(native_display);
+    });
   }
 
   std::optional<ctx_t> make_ctx(display_t::pointer display) {

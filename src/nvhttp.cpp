@@ -6205,7 +6205,7 @@ launch_session->exact_target_hold.reset();
         BOOST_LOG(debug) << "Launch encoder probe skipped (matching selected-GPU cache).";
       }
 #else
-      bool encoder_probe_failed = video::probe_encoders();
+      bool encoder_probe_failed = video::probe_encoders(true);
 #endif
 
       if (encoder_probe_failed && !is_input_only) {
@@ -7134,7 +7134,7 @@ launch_session->exact_target_hold.reset();
         BOOST_LOG(debug) << "Resume encoder probe skipped (matching selected-GPU cache).";
       }
 #else
-      bool encoder_probe_failed = video::probe_encoders();
+      bool encoder_probe_failed = video::probe_encoders(true);
 #endif
 
       if (encoder_probe_failed && !launch_session->input_only) {

@@ -32,6 +32,8 @@
 #include <unistd.h>
 
 // local includes
+#include "gpu_open.h"
+#include "src/config.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
 
@@ -241,6 +243,7 @@ namespace {
   using nvmlShutdown_t = nvmlReturn_t (*)();
   using nvmlDeviceGetCount_v2_t = nvmlReturn_t (*)(unsigned int *);
   using nvmlDeviceGetHandleByIndex_v2_t = nvmlReturn_t (*)(unsigned int, void **);
+  using nvmlDeviceGetHandleByPciBusId_v2_t = nvmlReturn_t (*)(const char *, void **);
   using nvmlDeviceGetUtilizationRates_t = nvmlReturn_t (*)(void *, nvml_utilization_t *);
   using nvmlDeviceGetEncoderUtilization_t = nvmlReturn_t (*)(void *, unsigned int *, unsigned int *);
   using nvmlDeviceGetTemperature_t = nvmlReturn_t (*)(void *, int, unsigned int *);
@@ -255,7 +258,8 @@ namespace {
       reset();
     }
 
-    bool try_open() {
+    /// @param pci_address The GPU to report; empty for NVML's first.
+    bool try_open(const std::string &pci_address) {
       reset();
 
       static constexpr std::array<const char *, 7> trusted_candidates {
@@ -284,6 +288,7 @@ namespace {
       LOAD(nvmlShutdown);
       LOAD(nvmlDeviceGetCount_v2);
       LOAD(nvmlDeviceGetHandleByIndex_v2);
+      LOAD(nvmlDeviceGetHandleByPciBusId_v2);
       LOAD(nvmlDeviceGetUtilizationRates);
       LOAD(nvmlDeviceGetEncoderUtilization);
       LOAD(nvmlDeviceGetTemperature);
@@ -299,7 +304,12 @@ namespace {
         return false;
       }
       _inited = true;
-      if (nvmlDeviceGetHandleByIndex_v2(0, &_dev) != NVML_SUCCESS) {
+      if (pci_address.empty()) {
+        if (nvmlDeviceGetHandleByIndex_v2(0, &_dev) != NVML_SUCCESS) {
+          _dev = nullptr;
+        }
+      } else if (!nvmlDeviceGetHandleByPciBusId_v2 ||
+                 nvmlDeviceGetHandleByPciBusId_v2(pci_address.c_str(), &_dev) != NVML_SUCCESS) {
         _dev = nullptr;
       }
       if (!_dev) {
@@ -332,6 +342,7 @@ namespace {
       nvmlShutdown = nullptr;
       nvmlDeviceGetCount_v2 = nullptr;
       nvmlDeviceGetHandleByIndex_v2 = nullptr;
+      nvmlDeviceGetHandleByPciBusId_v2 = nullptr;
       nvmlDeviceGetUtilizationRates = nullptr;
       nvmlDeviceGetEncoderUtilization = nullptr;
       nvmlDeviceGetTemperature = nullptr;
@@ -346,6 +357,7 @@ namespace {
     nvmlShutdown_t nvmlShutdown = nullptr;
     nvmlDeviceGetCount_v2_t nvmlDeviceGetCount_v2 = nullptr;
     nvmlDeviceGetHandleByIndex_v2_t nvmlDeviceGetHandleByIndex_v2 = nullptr;
+    nvmlDeviceGetHandleByPciBusId_v2_t nvmlDeviceGetHandleByPciBusId_v2 = nullptr;
   };
 
   // --- provider -----------------------------------------------------------------
@@ -353,13 +365,28 @@ namespace {
   class linux_host_stats_t: public platf::host_stats_provider_t {
   public:
     linux_host_stats_t() {
-      _have_nvml = _nvml.try_open();
-      if (!_have_nvml) {
-        BOOST_LOG(::info) << "host_stats(linux): NVML not available; GPU stats will be N/A.";
+      // NVML keeps the GPUs it initializes open until shutdown, so it is
+      // left alone when adapter_name selects a GPU it can't report on.
+      const auto selected = platf::gpu_selection::resolve(config::video.adapter_name);
+      if (selected.avoids_nvidia()) {
+        BOOST_LOG(::info) << "host_stats(linux): GPU stats need NVML, which stays closed because adapter_name selects "
+                          << config::video.adapter_name;
+        return;
       }
+      _gpu_address = selected.pci_address;
+      if (platf::gpu_selection::releases_idle_gpus()) {
+        BOOST_LOG(::info) << "host_stats(linux): GPU stats start with the first stream, to leave idle GPUs closed.";
+        _nvml_waits_for_stream = true;
+        return;
+      }
+      open_nvml();
     }
 
     platf::host_stats_t sample() override {
+      if (_nvml_waits_for_stream && platf::gpu_selection::stream_started) {
+        _nvml_waits_for_stream = false;
+        open_nvml();
+      }
       platf::host_stats_t out;
       sample_cpu(out);
       sample_memory(out);
@@ -388,6 +415,13 @@ namespace {
             out.vram_total_bytes = mem.total;
           }
         }
+      } else if (_nvml_waits_for_stream) {
+        for (const auto &gpu : platf::gpu_selection::nvidia_gpus()) {
+          if (_gpu_address.empty() || gpu.pci_address == _gpu_address) {
+            out.gpu_model = gpu.name;
+            break;
+          }
+        }
       }
       return out;
     }
@@ -398,6 +432,15 @@ namespace {
     }
 
   private:
+    void open_nvml() {
+      _have_nvml = platf::gpu_selection::open_selected([this] {
+        return _nvml.try_open(_gpu_address);
+      });
+      if (!_have_nvml) {
+        BOOST_LOG(::info) << "host_stats(linux): NVML not available; GPU stats will be N/A.";
+      }
+    }
+
     void sample_cpu(platf::host_stats_t &out) {
       auto j = read_cpu_jiffies();
       if (!j) return;
@@ -530,6 +573,8 @@ namespace {
 
     nvml_t _nvml;
     bool _have_nvml = false;
+    std::string _gpu_address;  ///< The GPU to report; empty for NVML's first.
+    bool _nvml_waits_for_stream = false;
   };
 
 }  // namespace

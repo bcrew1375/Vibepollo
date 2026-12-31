@@ -528,9 +528,18 @@ namespace video {
    * ensure the best encoder is selected. Encoder availability can change
    * at runtime due to all sorts of things from driver updates to eGPUs.
    *
+   * With Meteor's release_idle_gpus on Linux, the test runs in a process that
+   * exits, unless a stream is about to open the GPU anyway.
+   *
+   * @param for_stream Whether a stream is about to start.
    * @warning This is only safe to call when there is no client actively streaming.
    */
-  int probe_encoders();
+  int probe_encoders(bool for_stream = false);
+
+#ifdef __linux__
+  /// Test the encoders for the host that started this process, and exit.
+  [[noreturn]] void report_encoder_probe();
+#endif
 
   // Several NTSC standard refresh rates are hardcoded here, because their
   // true rate requires a denominator of 1001. ffmpeg's av_d2q() would assume it could

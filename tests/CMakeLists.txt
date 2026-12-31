@@ -955,6 +955,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     sunshine_register_component(NAME test_component_linux_display_restore_dispatcher TEST_SOURCE unit/platform/linux/test_display_restore_dispatcher.cpp
         LINK_LIBRARIES Threads::Threads)
     sunshine_register_component(NAME test_component_linux_render_device TEST_SOURCE unit/platform/linux/test_render_device.cpp)
+    sunshine_register_component(NAME test_component_linux_gpu_selection TEST_SOURCE unit/platform/linux/test_gpu_selection.cpp
+        LINK_LIBRARIES Threads::Threads)
     sunshine_register_component(NAME test_component_linux_dmabuf_surface TEST_SOURCE unit/platform/linux/test_dmabuf_surface.cpp)
     pkg_check_modules(TEST_PYROWAVE_IMPORT_DRM QUIET IMPORTED_TARGET libdrm)
     if(TEST_PYROWAVE_IMPORT_DRM_FOUND)
@@ -2225,18 +2227,18 @@ if(TARGET pyrowave-linux)
     add_test(NAME pyrowave_instance COMMAND test_pyrowave_instance)
     set_tests_properties(pyrowave_instance PROPERTIES TIMEOUT 30)
 
-    add_executable(test_pyrowave_instance_gpu test_pyrowave_instance_gpu.cpp)
+    add_executable(test_pyrowave_instance_gpu test_pyrowave_instance_gpu.cpp gpu_open_unrestricted.cpp)
     target_include_directories(test_pyrowave_instance_gpu PRIVATE "${SUNSHINE_TEST_REPOSITORY_ROOT}")
     target_link_libraries(test_pyrowave_instance_gpu PRIVATE pyrowave-linux)
     add_test(NAME pyrowave_instance_gpu COMMAND test_pyrowave_instance_gpu)
     set_tests_properties(pyrowave_instance_gpu PROPERTIES SKIP_RETURN_CODE 77 LABELS "integration;gpu" TIMEOUT 120)
 
     # Manual benchmark, deliberately outside CTest to avoid concurrent GPU load.
-    add_executable(benchmark_pyrowave_linux benchmark_pyrowave_linux.cpp)
+    add_executable(benchmark_pyrowave_linux benchmark_pyrowave_linux.cpp gpu_open_unrestricted.cpp)
     target_include_directories(benchmark_pyrowave_linux PRIVATE "${SUNSHINE_TEST_REPOSITORY_ROOT}")
     target_link_libraries(benchmark_pyrowave_linux PRIVATE pyrowave-linux gbm vulkan)
 
-    add_executable(test_pyrowave_linux_gpu test_pyrowave_linux_gpu.cpp)
+    add_executable(test_pyrowave_linux_gpu test_pyrowave_linux_gpu.cpp gpu_open_unrestricted.cpp)
     target_include_directories(test_pyrowave_linux_gpu PRIVATE "${SUNSHINE_TEST_REPOSITORY_ROOT}")
     target_link_libraries(test_pyrowave_linux_gpu PRIVATE pyrowave-linux pyrowave::capi gbm vulkan)
     if(TARGET linux-truehdr)

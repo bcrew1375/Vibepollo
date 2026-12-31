@@ -3542,7 +3542,7 @@ namespace webrtc_stream {
           BOOST_LOG(debug) << "WebRTC encoder probe skipped (matching selected-GPU cache).";
         }
 #else
-        if (video::probe_encoders()) {
+        if (video::probe_encoders(true)) {
           return std::string {"Failed to initialize video capture/encoding. Is a display connected and turned on?"};
         }
 #endif

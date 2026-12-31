@@ -1216,6 +1216,19 @@ dualsense_haptics_gain = 1.5
             `VAProfileH264High   : VAEntrypointEncSlice`
             <br>
             <br>
+            **Linux, keeping an NVIDIA GPU free (e.g. for a virtual machine):**
+            <br>
+            NVIDIA's libraries hold the GPU's device files open even while idle. When `adapter_name` is
+            another GPU's render node, Vibepollo doesn't open them for GPU statistics or PyroWave, and
+            automatic encoder selection skips NVENC. GPU statistics are then unavailable. Selecting such a
+            GPU together with an NVENC `encoder` is invalid: select the NVIDIA GPU instead, also when the
+            desktop runs on the other one. `/dev/dri/by-path/` names stay the same when render nodes are
+            renumbered. Restart the host after changing the GPU.
+            <br>
+            When `adapter_name` is one of several NVIDIA GPUs, the others stay closed too (Linux 5.13 or
+            newer, with Landlock). If the selected GPU is missing, NVENC doesn't use another one.
+            <br>
+            <br>
             **Windows:**
             <br>
             Select the adapter in the web interface so Vibepollo can save both

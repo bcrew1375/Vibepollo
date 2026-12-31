@@ -7,6 +7,7 @@
 #include "context.hpp"
 #include "cuda_shared.h"
 #include "device.hpp"
+#include "gpu_open.h"
 #include "pyrowave_encoder.hpp"
 #include "pyrowave_import_diagnostics.h"
 #include "pyrowave_instance.h"
@@ -39,6 +40,8 @@ namespace pyrowave::linux_gpu {
     // pointers, so they must not overlap a reload. Encoders may run in parallel.
     dispatch_gate_t loader_gate;
     instance_lifetime_t process_instances;
+    // Created with NVIDIA's driver closed (config_t::without_nvidia).
+    instance_lifetime_t process_instances_without_nvidia;
 
     VkFormat format_for(std::uint32_t fourcc) {
       switch (fourcc) {
@@ -120,6 +123,8 @@ namespace pyrowave::linux_gpu {
         error = "PyroWave is shutting down";
         return false;
       }
+      // The process keeps the instance, and with it every driver it opened.
+      const platf::gpu_selection::vulkan_without_nvidia_t drivers {c.without_nvidia};
       if (!Vulkan::Context::init_loader(nullptr)) {
         error = "Vulkan loader unavailable";
         return false;
@@ -128,7 +133,8 @@ namespace pyrowave::linux_gpu {
       // after device cleanup has completed. Retain one process-owned instance
       // across probes, reconnects and capture reinitializations instead. Device
       // and image destruction remains synchronous and ordered below.
-      instance_factory = process_instances.acquire(vkCreateInstance, Vulkan::Context::get_instance_proc_addr());
+      auto &instances = c.without_nvidia ? process_instances_without_nvidia : process_instances;
+      instance_factory = instances.acquire(vkCreateInstance, Vulkan::Context::get_instance_proc_addr());
       context.set_instance_factory(instance_factory.get());
       context.set_num_thread_indices(1);
       context.set_system_handles({});
@@ -136,7 +142,9 @@ namespace pyrowave::linux_gpu {
       app.apiVersion = VK_API_VERSION_1_3;
       app.pApplicationName = "Vibeshine PyroWave";
       context.set_application_info(&app);
-      if (!context.init_instance(nullptr, 0)) {
+      if (!platf::gpu_selection::open_selected([&] {
+            return context.init_instance(nullptr, 0);
+          })) {
         error = "Vulkan instance creation failed";
         return false;
       }
@@ -150,12 +158,20 @@ namespace pyrowave::linux_gpu {
         return false;
       }
       std::uint32_t count = 0;
-      if (vkEnumeratePhysicalDevices(context.get_instance(), &count, nullptr) != VK_SUCCESS || !count) {
+      std::vector<VkPhysicalDevice> gpus;
+      const auto listed = platf::gpu_selection::open_selected([&] {
+        if (const auto result = vkEnumeratePhysicalDevices(context.get_instance(), &count, nullptr); result != VK_SUCCESS || !count) {
+          count = 0;
+          return result;
+        }
+        gpus.resize(count);
+        return vkEnumeratePhysicalDevices(context.get_instance(), &count, gpus.data());
+      });
+      if (!count) {
         error = "no Vulkan devices";
         return false;
       }
-      std::vector<VkPhysicalDevice> gpus(count);
-      if (vkEnumeratePhysicalDevices(context.get_instance(), &count, gpus.data()) != VK_SUCCESS) {
+      if (listed != VK_SUCCESS) {
         return false;
       }
       struct stat node {};
@@ -489,15 +505,17 @@ namespace pyrowave::linux_gpu {
   }
 
   void core_t::shutdown() {
-    std::shared_ptr<instance_factory_t> retired;
+    std::shared_ptr<instance_factory_t> retired, retired_without_nvidia;
     {
       auto lock = loader_gate.lock_exclusive();
       retired = process_instances.close();
+      retired_without_nvidia = process_instances_without_nvidia.close();
     }
     // All stream/probe cores have joined before the host calls this. Keep a
     // possible vendor instance-destruction wait outside the dispatch lock and
     // inside main's still-armed shutdown deadline, rather than static teardown.
     retired.reset();
+    retired_without_nvidia.reset();
   }
 
   std::unique_ptr<core_t> core_t::create(const config_t &c, std::string &error) {

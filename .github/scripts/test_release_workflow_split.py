@@ -394,6 +394,9 @@ srcdir="$PWD"
         validation = build.split('if [[ "$VALIDATION_ONLY" == "true" ]]; then', 1)[1].split("\nfi", 1)[0]
         self.assertIn("seed-linux-package-source.sh", validation)
         self.assertIn("package_options=(-s --holdver)", validation)
+        pull_request = build.split('if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then', 1)[1].split("\nfi", 1)[0]
+        self.assertIn("seed-linux-package-source.sh", pull_request)
+        self.assertIn("package_options+=(--holdver)", pull_request)
         self.assertIn("package_options=(-si)", build.split("validation_tree=", 1)[0])
         self.assertIn('_validation_expected_tree="$validation_tree"', build)
         guard = steps["Verify failed-validation partial cache eligibility"]["if"]

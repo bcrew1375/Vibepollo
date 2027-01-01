@@ -30,6 +30,7 @@ route = function(misc, "  std::shared_ptr<display_t> display(\n")
 initialize = function(misc, "  std::unique_ptr<deinit_t> init()")
 verify = function(misc, "  bool verify_kms()")
 policy = (root / "src/platform/linux/private_display_capture_policy.h").read_text()
+workspace = function((root / "src/platform/linux/wayland_workspace.h").read_text(), "  inline bool use_kwin_workspace(")
 
 program = policy.replace("#pragma once", "") + r'''
 #include <algorithm>
@@ -132,6 +133,11 @@ static std::vector<std::string> kms_display_names_unlocked(mem_type_e type) {
   return {"DP-1", "Virtual-1"};
 }
 '''
+# No monitors are selected, so the production rule must leave routing unchanged.
+program += r'''
+std::vector<std::string> split_csv(const std::string& text) { return text.empty() ? std::vector<std::string>{} : std::vector<std::string>{text}; }
+namespace capture_outputs { std::string get() { return {}; } }
+''' + workspace + "\n"
 program += query + "\n" + factory + "\n" + verify + r'''
 std::vector<std::string> wl_display_names() { return {}; }
 bool verify_wl() { return false; }

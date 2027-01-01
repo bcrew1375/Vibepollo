@@ -63,7 +63,7 @@ bool eac3_available(){return eac3_encoder;}
 @DOLBY_NAME@
 }
 namespace stream {
-struct monitor_t {
+struct monitor_t {std::uint32_t virtual_display_fixed_refresh_millihz=0;
  int height=0,width=0,framerate=0,encodingFramerate=0,framerateX100=0,bitrate=0,client_requested_bitrate=0,slicesPerFrame=0,numRefFrames=0,encoderCscMode=0,videoFormat=0,dynamicRange=0,chromaSamplingType=0,enableIntraRefresh=0,packetsize=0,pyrowave_min_parity_shards=0;
  bool input_only=false,vrr_low_latency=false,force_sdr=false,prefer_sdr_10bit=false; std::uint64_t pyrowave_peer_link_bps=0,pyrowave_peer_pace_bps=0; int pyrowave_framing=0;
 };
@@ -113,6 +113,7 @@ auto expired_remote_input_owners(const std::vector<pending_owner_t> &v) {return 
 struct rates {int capture_framerate=60,encoding_framerate=60;};std::optional<rates> parse_requested_framerate(std::string_view){return rates{};}
 }
 struct launch_session_t {
+ std::vector<int> virtual_refresh_hz;
  int guide_button=0;
  std::shared_ptr<launch_session_t> clone_for_startup() const;
  bool monitor_stream_published=false;
@@ -184,6 +185,7 @@ struct rtsp_server_t {
 @CLEAR@
 };
 rtsp_server_t server;
+namespace rtsp_stream {std::uint32_t virtual_display_fixed_refresh_millihz(const launch_session_t &session){return session.virtual_refresh_hz.empty()?0:session.virtual_refresh_hz.front()*1000u;}}
 @ANNOUNCE@
 namespace rtsp_stream {void terminate_sessions(bool p){server.clear(true,p);}bool has_pending_launch_or_startup(){return !server._launch_sessions.empty()||server.startup_count()>0;}int session_count_no_cleanup(){return server._session_state->sessions.size();}}
 // The non-WEBRTC branch of the unchanged real close body still executes map

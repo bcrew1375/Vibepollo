@@ -100,6 +100,11 @@ namespace video {
     platf::mem_type_e, const config_t &, const std::optional<int> &) {
     return std::make_shared<platf::display_t>();
   }
+  // Only the opt-in multi-monitor probe opens a real display.
+  void reset_display(std::shared_ptr<platf::display_t> &, platf::mem_type_e, const std::string &,
+                     const config_t &, const std::optional<int> &) {
+    throw std::logic_error("a normal encoder probe must not open a real display");
+  }
   int validate_config(const std::shared_ptr<platf::display_t> &, const encoder_t &, const config_t &) {
     if (throws) throw std::runtime_error("driver failure");
     return invalid ? -1 : VUI_PARAMS;

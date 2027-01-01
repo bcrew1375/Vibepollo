@@ -70,6 +70,7 @@ def fixture(root):
     return r'''
 #include "src/video_capture_source.h"
 #include "src/video_policy.h"
+#include "src/host_cursor_visibility.h"
 #include <cmath>
 #include <iostream>
 #include <future>
@@ -79,6 +80,7 @@ using namespace std::chrono_literals;
 using UINT = unsigned;
 struct DXGI_RATIONAL { UINT Numerator, Denominator; };
 struct AVRational { int num, den; };
+std::atomic_bool display_cursor {true};
 namespace video {
 AVRational framerateX100_to_rational(int value) {
   auto rate = policy::framerate_x100_to_rational(value);
@@ -171,6 +173,7 @@ struct run_t {
     std::uint64_t switch_display_generation = 0;
     std::optional<std::string> pending_switch_output;
     const auto manual_switch_selection = video::policy::capture_selection_e::process_preferred;
+    bool capture_cursor = host_cursor_visibility::visible();
 ''' + callback + r'''
     auto img = std::make_shared<platf::img_t>(platf::img_t {platf::generations});
     const bool continued = push_captured_image_callback(std::move(img), true);

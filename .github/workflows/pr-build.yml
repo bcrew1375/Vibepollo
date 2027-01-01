@@ -80,6 +80,8 @@ jobs:
           python3 tests/input/test_steam_attributes_forward.py
 
   windows:
+    # A fork that doesn't ship this installer can set the SKIP_WINDOWS_PR_BUILD variable.
+    if: github.event_name != 'pull_request' || vars.SKIP_WINDOWS_PR_BUILD != 'true'
     uses: ./.github/workflows/ci-windows.yml
     with:
       use_self_hosted: false

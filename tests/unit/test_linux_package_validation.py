@@ -60,16 +60,18 @@ class LinuxPackageValidationTests(unittest.TestCase):
         self.assertNotEqual(self.run_shell(code, dict(valid, _validation_expected_tree="f" * 40)).returncode, 0)
 
     def prepare_cache(self):
-        (self.stage / "installer").write_bytes(b"exact installer")
+        packages = ("nvcc", "cudart", "cuobjdump")
+        for name in packages:
+            (self.stage / name).write_bytes(b"exact " + name.encode())
         (self.stage / "patch").write_bytes(b"exact patch")
-        expected = hashlib.sha256(b"exact installer").hexdigest()
-        (self.stage / "recipe").write_text(f"sha256sums_x86_64=('{expected}')\n", encoding="utf-8")
-        self.run_shell("mkdir -p cuda/toolkit/bin compiler; printf '#!/bin/bash\\necho release 12.9,\\n' > cuda/toolkit/bin/nvcc; chmod +x cuda/toolkit/bin/nvcc; { sha256sum installer patch | cut -d' ' -f1; uname -m; } | sha256sum | cut -d' ' -f1 > cuda/toolkit/.verified-recipe; echo object > compiler/resultR; echo 'Result: cache_miss' > compiler.log", check=True)
+        expected = " ".join(hashlib.sha256(b"exact " + name.encode()).hexdigest() for name in packages)
+        (self.stage / "recipe").write_text(f"sha256sums_x86_64=({expected})\n", encoding="utf-8")
+        self.run_shell("mkdir -p cuda/toolkit/bin compiler; printf '#!/bin/bash\\necho release 12.9,\\n' > cuda/toolkit/bin/nvcc; chmod +x cuda/toolkit/bin/nvcc; { sha256sum nvcc cudart cuobjdump patch | cut -d' ' -f1; uname -m; } | sha256sum | cut -d' ' -f1 > cuda/toolkit/.verified-recipe; echo object > compiler/resultR; echo 'Result: cache_miss' > compiler.log", check=True)
 
     def partial(self, **overrides):
         environment = dict(VALIDATION_ONLY="true", GITHUB_EVENT_NAME="workflow_dispatch", EVENT_REPOSITORY="Nonary/fixture", GITHUB_REPOSITORY="Nonary/fixture", TOOLCHAIN_ABI="verified-abi", PACKAGE_BUILD_OUTCOME="failure", CUDA_CACHE_DIR="cuda", CCACHE_DIR="compiler")
         environment.update(overrides)
-        return self.run_shell("bash check-linux-partial-cache.sh recipe installer patch compiler.log", environment)
+        return self.run_shell("bash check-linux-partial-cache.sh recipe patch compiler.log nvcc cudart cuobjdump", environment)
 
     def test_failed_trusted_manual_work_retains_only_verified_caches(self):
         self.prepare_cache()
@@ -85,7 +87,9 @@ class LinuxPackageValidationTests(unittest.TestCase):
         for changes in (dict(GITHUB_EVENT_NAME="pull_request"), dict(EVENT_REPOSITORY="fork/fixture"), dict(TOOLCHAIN_ABI=""), dict(PACKAGE_BUILD_OUTCOME="skipped"), dict(VALIDATION_ONLY="false")):
             with self.subTest(changes=changes):
                 self.assertEqual(self.partial(**changes).stdout, "")
-        (self.stage / "installer").write_bytes(b"incomplete")
+        (self.stage / "cudart").write_bytes(b"incomplete")
+        self.assertEqual(self.partial().stdout.splitlines(), ["compiler=true"])
+        (self.stage / "cudart").unlink()
         self.assertEqual(self.partial().stdout.splitlines(), ["compiler=true"])
 
 

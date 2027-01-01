@@ -26,7 +26,7 @@ callback_end = source.index("\n", source.index("  auto nvprefs_shutdown_guard", 
 callback = source[callback_start:callback_end]
 assert source.index("auto log_deinit_guard") < callback_start < source.index("  if (!config::sunshine.cmd.name.empty())")
 dispatch_start = source.index("  if (!config::sunshine.cmd.name.empty())")
-dispatch_end = source.index("\n  // Display configuration", dispatch_start)
+dispatch_end = source.index("\n  }\n", dispatch_start) + len("\n  }\n")
 dispatch = source[dispatch_start:dispatch_end]
 cleanup_start = source.index("  // Restore global NVIDIA control panel settings")
 cleanup_end = source.index("#endif", cleanup_start)

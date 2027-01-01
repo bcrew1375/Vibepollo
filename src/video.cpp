@@ -65,6 +65,11 @@ extern "C" {
   #include "platform/linux/vaapi.h"
 #endif
 #ifdef __linux__
+  #include "entry_handler.h"
+  #include "platform/linux/encoder_probe_process.h"
+  #include "platform/linux/gpu_open.h"
+
+  #include <nlohmann/json.hpp>
   #include "platform/linux/rtx_hdr_runtime.h"
 #endif
 
@@ -4432,7 +4437,15 @@ namespace video {
       // Allow the encoding device a final opportunity to set/unset or override any options
       encode_device->init_codec_options(ctx.get(), &options);
 
-      auto status = avcodec_open2(ctx.get(), codec, &options);
+      auto open_codec = [&] {
+        return avcodec_open2(ctx.get(), codec, &options);
+      };
+#ifdef __linux__
+      // NVENC looks at every NVIDIA GPU when it opens a session.
+      auto status = platform_formats->avcodec_base_dev_type == AV_HWDEVICE_TYPE_CUDA ? platf::gpu_selection::open_selected(open_codec) : open_codec();
+#else
+      auto status = open_codec();
+#endif
       if (status) {
         char err_str[AV_ERROR_MAX_STRING_SIZE] {0};
 
@@ -7446,7 +7459,115 @@ namespace video {
     return 1;
   }
 
-  int probe_encoders() {
+#ifdef __linux__
+  namespace {
+    encoder_t *encoder_by_name(const std::string &name) {
+      const auto found = std::ranges::find(encoders, name, [](const encoder_t *encoder) {
+        return encoder->name;
+      });
+      return found == encoders.end() ? nullptr : *found;
+    }
+
+    /**
+     * @brief Test the encoders in a second instance of the host and take over its result.
+     * @return What probe_encoders() returns, or nothing if there was no usable answer.
+     */
+    std::optional<int> probe_encoders_in_child(const probe_cache_key_t &key) {
+      BOOST_LOG(info) << "Testing encoders in a separate process, to leave idle GPUs closed; details are in encoder-test.log"sv;
+      const auto shutdown = mail::man->event<bool>(mail::shutdown);
+      const auto output = platf::encoder_probe_process::run("/proc/self/exe", lifetime::get_argv(), 60s, [&shutdown] {
+        return shutdown->peek();
+      });
+      if (shutdown->peek()) {
+        return -1;
+      }
+      if (!output) {
+        BOOST_LOG(warning) << "The encoder test process gave no result; testing in the host instead"sv;
+        return std::nullopt;
+      }
+      try {
+        const auto result = nlohmann::json::parse(*output);
+        if (result.at("configuration").get<std::string>() != key.encoder_configuration) {
+          BOOST_LOG(warning) << "The encoder test process used other settings; testing in the host instead"sv;
+          return std::nullopt;
+        }
+        if (!result.at("success").get<bool>()) {
+          BOOST_LOG(error) << "No working video encoder was found; see encoder-test.log"sv;
+          update_probe_cache(key, false, false, false, false, false, false);
+          return -1;
+        }
+        auto *encoder = encoder_by_name(result.at("encoder").get<std::string>());
+        if (!encoder) {
+          return std::nullopt;
+        }
+        const auto capabilities = result.at("capabilities").get<std::array<unsigned long, 3>>();
+        const auto yuv444 = result.at("yuv444").get<std::array<bool, 3>>();
+        const auto hevc_mode = result.at("hevc_mode").get<int>();
+        const auto av1_mode = result.at("av1_mode").get<int>();
+        const auto pyrowave_mode = result.at("pyrowave_mode").get<int>();
+        const auto max_axis = result.at("max_axis").get<int>();
+
+        // Everything was read; nothing below can fail halfway.
+        encoder->h264.capabilities = capabilities[0];
+        encoder->hevc.capabilities = capabilities[1];
+        encoder->av1.capabilities = capabilities[2];
+        active_hevc_mode = hevc_mode;
+        active_av1_mode = av1_mode;
+        active_pyrowave_mode = pyrowave_mode;
+        last_encoder_probe_supported_ref_frames_invalidation = encoder->flags & REF_FRAMES_INVALIDATION;
+        last_encoder_probe_supported_yuv444_for_codec = yuv444;
+        display_plan::encoder_max_axis = max_axis;
+        update_probe_cache(
+          key,
+          true,
+          encoder->hevc[encoder_t::DYNAMIC_RANGE] || encoder->av1[encoder_t::DYNAMIC_RANGE],
+          encoder->hevc[encoder_t::PASSED],
+          encoder->hevc[encoder_t::DYNAMIC_RANGE],
+          encoder->av1[encoder_t::PASSED],
+          encoder->av1[encoder_t::DYNAMIC_RANGE],
+          advertised_encoder_capabilities_t {
+            .hevc_mode = hevc_mode,
+            .av1_mode = av1_mode,
+            .pyrowave_mode = pyrowave_mode,
+            .yuv444_for_codec = yuv444,
+          }
+        );
+        BOOST_LOG(info) << "Found encoder ["sv << encoder->name << "]: H.264"sv
+                        << (encoder->hevc[encoder_t::PASSED] ? ", HEVC"sv : ""sv)
+                        << (encoder->av1[encoder_t::PASSED] ? ", AV1"sv : ""sv)
+                        << (pyrowave_mode == 2 ? ", PyroWave"sv : ""sv);
+        chosen_encoder = encoder;
+        return 0;
+      } catch (const nlohmann::json::exception &error) {
+        BOOST_LOG(warning) << "The encoder test process gave an unreadable result ("sv << error.what() << "); testing in the host instead"sv;
+        return std::nullopt;
+      }
+    }
+  }  // namespace
+
+  void report_encoder_probe() {
+    const auto configuration = build_probe_cache_key().encoder_configuration;
+    const bool success = probe_encoders() == 0 && chosen_encoder;
+    nlohmann::json result {{"configuration", configuration}, {"success", success}};
+    if (success) {
+      const auto &encoder = *chosen_encoder;
+      result["encoder"] = std::string {encoder.name};
+      result["capabilities"] = {
+        encoder.h264.capabilities.to_ulong(),
+        encoder.hevc.capabilities.to_ulong(),
+        encoder.av1.capabilities.to_ulong(),
+      };
+      result["yuv444"] = last_encoder_probe_supported_yuv444_for_codec;
+      result["hevc_mode"] = active_hevc_mode;
+      result["av1_mode"] = active_av1_mode;
+      result["pyrowave_mode"] = active_pyrowave_mode.load();
+      result["max_axis"] = display_plan::encoder_max_axis.load();
+    }
+    platf::encoder_probe_process::report(result.dump());
+  }
+#endif
+
+  int probe_encoders(const bool for_stream) {
     std::lock_guard<std::mutex> lock(encoder_probe_mutex);
     const auto probe_target = resolve_probe_target();
     const auto &required_adapter = probe_target.required_adapter;
@@ -7504,6 +7625,30 @@ namespace video {
       update_probe_cache(cache_key, false, false, false, false, false, false);
       return -1;
     }
+#ifdef __linux__
+    const auto selected_gpu = platf::gpu_selection::resolve(config::video.adapter_name);
+    const bool without_nvenc = selected_gpu.avoids_nvidia();
+    if (selected_gpu.kind == platf::gpu_selection::kind_e::missing) {
+      BOOST_LOG(error) << "The selected GPU ["sv << config::video.adapter_name
+                       << "] isn't available, e.g. because a virtual machine uses it. NVENC won't use another one."sv;
+    }
+    if (without_nvenc && config::video.encoder.starts_with("nvenc")) {
+      if (selected_gpu.kind == platf::gpu_selection::kind_e::other) {
+        BOOST_LOG(error) << "Invalid settings: NVENC needs an NVIDIA GPU, but adapter_name selects ["sv << config::video.adapter_name
+                         << "]. Select the NVIDIA GPU or another encoder."sv;
+      }
+      update_probe_cache(cache_key, false, false, false, false, false, false);
+      return -1;
+    }
+    if (!for_stream && platf::gpu_selection::releases_idle_gpus() &&
+        !platf::encoder_probe_process::is_child() && !platf::gpu_selection::nvidia_gpus().empty()) {
+      if (const auto result = probe_encoders_in_child(cache_key)) {
+        return *result;
+      }
+    }
+#else
+    (void) for_stream;
+#endif
     const auto previous_active_hevc_mode = active_hevc_mode;
     const auto previous_active_av1_mode = active_av1_mode;
     const auto previous_active_pyrowave_mode = active_pyrowave_mode.load();
@@ -7524,6 +7669,14 @@ namespace video {
     const auto nvenc_selection_policy = nvenc::encoder_selection_policy(config::video.encoder);
     if (!nvenc_selection_policy.include_native) {
       encoder_list.erase(std::remove(encoder_list.begin(), encoder_list.end(), &nvenc), encoder_list.end());
+    }
+#endif
+#ifdef __linux__
+    // Only an NVIDIA GPU has NVENC, and NVENC would pick one by itself.
+    if (without_nvenc) {
+      std::erase_if(encoder_list, [](const encoder_t *encoder) {
+        return encoder->name.starts_with("nvenc");
+      });
     }
 #endif
 #ifdef _WIN32
@@ -7896,7 +8049,14 @@ namespace video {
     }
 
     auto render_device = config::video.adapter_name.empty() ? nullptr : config::video.adapter_name.c_str();
-    auto status = av_hwdevice_ctx_create(&hw_device_buf, AV_HWDEVICE_TYPE_VULKAN, render_device, nullptr, 0);
+    const auto create = [&] {
+      return av_hwdevice_ctx_create(&hw_device_buf, AV_HWDEVICE_TYPE_VULKAN, render_device, nullptr, 0);
+    };
+  #ifdef __linux__
+    auto status = platf::gpu_selection::open_selected(create);
+  #else
+    auto status = create();
+  #endif
     if (status < 0) {
       char string[AV_ERROR_MAX_STRING_SIZE];
       BOOST_LOG(error) << "Failed to create a Vulkan device: "sv << av_make_error_string(string, AV_ERROR_MAX_STRING_SIZE, status);
@@ -7910,6 +8070,9 @@ namespace video {
   util::Either<avcodec_buffer_t, int> cuda_init_avcodec_hardware_input_buffer(platf::avcodec_encode_device_t *encode_device) {
     avcodec_buffer_t hw_device_buf;
 
+#ifdef __linux__
+    platf::gpu_selection::prepare_cuda();
+#endif
     auto status = av_hwdevice_ctx_create(&hw_device_buf, AV_HWDEVICE_TYPE_CUDA, nullptr, nullptr, 1 /* AV_CUDA_USE_PRIMARY_CONTEXT */);
     if (status < 0) {
       char string[AV_ERROR_MAX_STRING_SIZE];

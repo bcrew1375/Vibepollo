@@ -1,6 +1,7 @@
 #pragma once
 
 #include "device.hpp"
+#include "gpu_open.h"
 #include "pyrowave_core.h"
 
 #include <cstring>
@@ -47,6 +48,7 @@ namespace pyrowave::linux_gpu {
 
     void init(Vulkan::Device &device, const config_t &config) {
       runtime = config.truehdr_runtime;
+      platf::gpu_selection::prepare_cuda();
       if (cuda_load_functions(&cuda, nullptr) != 0 || !cuda->cuImportExternalMemory || !cuda->cuExternalMemoryGetMappedBuffer || !cuda->cuDestroyExternalMemory || !cuda->cuDeviceGetUuid) {
         throw std::runtime_error("PyroWave RTX HDR: CUDA external memory unavailable");
       }

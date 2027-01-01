@@ -7,6 +7,9 @@
 #include "config.h"
 #include "host_stats_service.h"
 #include "logging.h"
+#ifdef __linux__
+  #include "platform/linux/gpu_selection.h"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -57,6 +60,11 @@ namespace host_stats {
     }
 
     void update_streaming_demand() {
+#ifdef __linux__
+      if (rtsp_sessions > 0 || webrtc_sessions > 0) {
+        platf::gpu_selection::stream_started = true;
+      }
+#endif
       service().set_streaming(rtsp_sessions > 0 || webrtc_sessions > 0);
     }
   }  // namespace

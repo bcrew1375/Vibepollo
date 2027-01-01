@@ -83,10 +83,10 @@ working desktop/audio session are required. NVIDIA driver and AMD/Intel Mesa
 packages are supplied by your distribution; this package does not install them.
 
 Source, build scripts and corresponding source archive:
-https://github.com/tB0nE/Vibepollo
+@REPOSITORY@
 Licenses and baseline dependency versions: share/doc/meteor-vibepollo/.
 Do not use the older development CMake build's hardcoded assets or library paths.
-''')
+'''.replace('@REPOSITORY@','https://github.com/'+os.environ.get('GITHUB_REPOSITORY','tB0nE/Vibepollo')))
 manifest={'name':'Meteor-Vibepollo for Nightfall','version':version,'source_commit':subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),
  'source_dirty':bool(subprocess.check_output(['git','status','--porcelain'],cwd=ROOT,text=True)),
  'platform':'linux-x86_64','glibc_baseline':'2.35','binary':'bin/meteor-vibepollo',

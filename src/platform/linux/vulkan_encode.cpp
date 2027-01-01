@@ -27,6 +27,7 @@ extern "C" {
 #include <libavutil/hwcontext_vulkan.h>
 }
 
+#include "gpu_open.h"
 #include "graphics.h"
 #include "src/config.h"
 #include "src/logging.h"
@@ -121,7 +122,7 @@ namespace vk {
     return std::equal(expected_uuid.begin(), expected_uuid.end(), std::begin(id.deviceUUID));
   }
 
-  static int create_vulkan_hwdevice(AVBufferRef **hw_device_buf, std::optional<std::string_view> exact_capture_device = std::nullopt) {
+  static int open_vulkan_hwdevice(AVBufferRef **hw_device_buf, std::optional<std::string_view> exact_capture_device) {
     if (!hw_device_buf) {
       return -1;
     }
@@ -160,6 +161,12 @@ namespace vk {
       return 0;
     }
     return -1;
+  }
+
+  static int create_vulkan_hwdevice(AVBufferRef **hw_device_buf, std::optional<std::string_view> exact_capture_device = std::nullopt) {
+    return platf::gpu_selection::open_selected([&] {
+      return open_vulkan_hwdevice(hw_device_buf, exact_capture_device);
+    });
   }
 
   struct PushConstants {

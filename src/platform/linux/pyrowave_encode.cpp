@@ -1,11 +1,13 @@
 /** @file src/platform/linux/pyrowave_encode.cpp
  * @brief Linux capture adapter for the Vulkan PyroWave encoder.
  */
+#include "gpu_selection.h"
 #include "graphics.h"
 #include "pyrowave_core.h"
 #ifdef SUNSHINE_BUILD_NVFBC_VK
   #include "nvfbc_vk.h"
 #endif
+#include "src/config.h"
 #include "src/platform/common.h"
 #include "src/pyrowave_host.h"
 #include "src/pyrowave_protocol.h"
@@ -22,6 +24,13 @@ namespace pyrowave::host {
   }
 
   namespace {
+    // Without an adapter_name every driver is opened, as the GPU isn't the
+    // user's choice. A capture on an NVIDIA GPU needs that GPU's driver.
+    bool without_nvidia(const std::string &render_device) {
+      return platf::gpu_selection::resolve(config::video.adapter_name).avoids_nvidia() &&
+             platf::gpu_selection::resolve(render_device).avoids_nvidia();
+    }
+
     linux_gpu::config_t core_config(const session_params_t &p) {
       linux_gpu::config_t c;
       c.width = p.width;
@@ -38,6 +47,7 @@ namespace pyrowave::host {
         std::memcpy(c.matrix.data(), matrix, sizeof(float) * 12);
       }
       c.render_device = platf::resolve_render_device();
+      c.without_nvidia = without_nvidia(c.render_device);
       return c;
     }
 
@@ -127,6 +137,7 @@ namespace pyrowave::host {
           auto config = core_config(params);
           if (!capture_device.empty()) {
             config.render_device = capture_device;
+            config.without_nvidia = without_nvidia(capture_device);
           }
           core = linux_gpu::core_t::create(config, detail);
           if (!core) {

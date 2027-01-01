@@ -26,6 +26,7 @@ extern "C" {
 #include "cuda_interop.h"
 #include "cuda_render_device.h"
 #include "display_manifest.h"
+#include "gpu_open.h"
 #include "graphics.h"
 #include "src/logging.h"
 #include "src/nvenc/nvenc_cuda.h"
@@ -142,6 +143,7 @@ namespace cuda {
       return 0;
     }
 
+    platf::gpu_selection::prepare_cuda();
     auto status = cuda_load_functions(&cdf, nullptr);
     if (status) {
       BOOST_LOG(error) << "Couldn't load cuda: "sv << status;
@@ -746,13 +748,18 @@ namespace cuda {
       output_height = client_config.height;
 
       const auto nvenc_colorspace = nvenc::nvenc_colorspace_from_sunshine_colorspace(colorspace);
-      if (!native_encoder->create_encoder(
-            config::video.nv,
-            client_config,
-            nvenc_colorspace,
-            buffer_format,
-            hdr_metadata_valid ? &hdr_metadata : nullptr
-          )) {
+      // NVENC looks at every NVIDIA GPU when it opens a session.
+      const bool created = platf::gpu_selection::open_selected([&] {
+        context_guard_t guard {cuda_context};
+        return guard && native_encoder->create_encoder(
+                          config::video.nv,
+                          client_config,
+                          nvenc_colorspace,
+                          buffer_format,
+                          hdr_metadata_valid ? &hdr_metadata : nullptr
+                        );
+      });
+      if (!created) {
         nvenc = nullptr;
         // Keep the encoder object owned until the outer device teardown has
         // checked whether the driver session was actually destroyed.  If

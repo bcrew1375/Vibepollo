@@ -1,0 +1,125 @@
+---
+# The portable Linux host that Nightfall Meteor downloads. Started by hand; see
+# packaging/meteor/README.md. The release stays a draft until someone publishes it.
+name: Meteor host (Linux)
+permissions: {}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, e.g. 0.1.0-preview.8-gpu.1
+        required: true
+        type: string
+      draft_release:
+        description: Put the result in a draft release
+        type: boolean
+        default: true
+
+concurrency:
+  group: meteor-host-linux
+  cancel-in-progress: false
+
+env:
+  METEOR_HOST_VERSION: ${{ inputs.version }}
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+      - name: Check the version
+        run: |
+          [[ "$METEOR_HOST_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] || {
+            echo "::error::Not a version: use something like 0.1.0-preview.8-gpu.1"; exit 1; }
+
+      # The CUDA build image is large.
+      - name: Make room
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Test GPU selection
+        run: |
+          gtest=third-party/googletest/googletest
+          g++-14 -std=c++23 -I. -I"$gtest" -I"$gtest/include" \
+            tests/unit/platform/linux/test_gpu_selection.cpp \
+            "$gtest/src/gtest-all.cc" "$gtest/src/gtest_main.cc" \
+            -pthread -o "$RUNNER_TEMP/test_gpu_selection"
+          "$RUNNER_TEMP/test_gpu_selection"
+
+      - name: Build
+        env:
+          BUILD_VERSION: 2.0.0
+          COMMIT: ${{ github.sha }}
+        run: |
+          BUILD_JOBS="$(nproc)" bash packaging/meteor/build-release.sh
+
+      - name: Package
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src:rw" -w /src \
+            -e METEOR_HOST_VERSION -e GITHUB_REPOSITORY \
+            nightfall-meteor-host:ubuntu22.04 python3 packaging/meteor/package-release.py
+          python3 packaging/meteor/package-sources.py
+
+      - name: Check the package
+        run: |
+          cd .build-cache/meteor-host-release
+          sha256sum --check ./*.sha256
+          host="Meteor-Vibepollo-$METEOR_HOST_VERSION-linux-x86_64"
+          # gpu_open.cpp only works if NVIDIA's libraries find the host's ioctl().
+          nm -D "$host/bin/vibepollo" > "$RUNNER_TEMP/symbols"
+          grep -qE ' [TW] ioctl$' "$RUNNER_TEMP/symbols" || { echo "::error::The host does not export ioctl()"; exit 1; }
+          {
+            echo "For \`meteor/src/host/install.rs\` in Nightfall:"
+            echo '```'
+            echo "version: $METEOR_HOST_VERSION"
+            echo "size:    $(stat -c %s "$host.tar.zst")"
+            echo "sha256:  $(cut -d' ' -f1 "$host.tar.zst.sha256")"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: meteor-host-linux
+          path: |
+            .build-cache/meteor-host-release/*.tar.zst
+            .build-cache/meteor-host-release/*.sha256
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+
+  draft:
+    name: Draft release
+    needs: build
+    if: inputs.draft_release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7.0.0
+        with:
+          name: meteor-host-linux
+          path: release
+
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "meteor-vibepollo-v$METEOR_HOST_VERSION" release/* \
+            --draft --prerelease --target "$GITHUB_SHA" \
+            --title "Meteor-Vibepollo $METEOR_HOST_VERSION" \
+            --notes "Portable Linux host for Nightfall Meteor, with its matching sources."

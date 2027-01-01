@@ -17,6 +17,7 @@ namespace pyrowave::linux_gpu {
     bool yuv444 = false, ten_bit = false, hdr = false;
     std::array<float, 12> matrix {};
     std::string render_device;
+    bool without_nvidia = false;  // Keep NVIDIA's Vulkan driver closed: neither the user nor this capture needs it.
     std::string truehdr_runtime;
     bool truehdr_external_sync = true;  // False selects the compatibility CPU-fence path.
   };

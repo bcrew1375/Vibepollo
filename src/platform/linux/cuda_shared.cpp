@@ -3,6 +3,7 @@
  * @brief Minimal CUDA driver access shared by NvFBC capture and the PyroWave encoder.
  */
 #include "cuda_shared.h"
+#include "gpu_open.h"
 
 #include <cstring>
 #include <dlfcn.h>
@@ -57,6 +58,7 @@ namespace linux_cuda {
   driver_t *acquire(const std::uint8_t *vulkan_uuid, std::string &error) {
     std::lock_guard lock(mutex);
     if (!loaded) {
+      platf::gpu_selection::prepare_cuda();
       if (!load_functions(state.fn, error)) {
         return nullptr;
       }

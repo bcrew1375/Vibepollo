@@ -67,6 +67,7 @@
   #include "src/platform/windows/virtual_display_cleanup.h"
 #elif defined(__linux__)
   #include "src/platform/linux/capability_sanitizer.h"
+  #include "src/platform/linux/encoder_probe_process.h"
   #include "src/platform/linux/maintenance_cli.h"
   #include "src/platform/linux/private_display.h"
   #include "src/platform/linux/display_backend.h"
@@ -424,7 +425,18 @@ int main(int argc, char *argv[]) {
     return 0;
   }
 
+#ifdef __linux__
+  // Started by another host to test the encoders. That host owns the log file.
+  const bool encoder_probe_process = platf::encoder_probe_process::is_child();
+  if (encoder_probe_process) {
+    prctl(PR_SET_PDEATHSIG, SIGKILL);
+  }
+  auto log_deinit_guard = encoder_probe_process ?
+                            logging::init_single_file(config::sunshine.min_log_level, std::filesystem::path {config::sunshine.log_file}.replace_filename("encoder-test.log")) :
+                            logging::init(config::sunshine.min_log_level, config::sunshine.log_file);
+#else
   auto log_deinit_guard = logging::init(config::sunshine.min_log_level, config::sunshine.log_file);
+#endif
   if (!log_deinit_guard) {
     BOOST_LOG(error) << "Logging failed to initialize"sv;
   }
@@ -506,6 +518,13 @@ int main(int argc, char *argv[]) {
 
     return fn->second(argv[0], config::sunshine.cmd.argc, config::sunshine.cmd.argv);
   }
+
+#ifdef __linux__
+  if (encoder_probe_process) {
+    const auto platform = platf::init();
+    video::report_encoder_probe();
+  }
+#endif
 
   // Display configuration is managed by the external Windows helper; no in-process init.
 

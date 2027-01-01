@@ -72,6 +72,7 @@ makedepends=(
   "gcc${_gcc_dep_suffix}"
   'git'
   'kwin'  # public allocator headers/library for the native KWin GPU bridge
+  'libatomic'  # Boost.UUID links it; no longer part of Arch's gcc-libs
   'make'
   'ninja'
   'nodejs'

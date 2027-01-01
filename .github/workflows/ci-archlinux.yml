@@ -365,6 +365,13 @@ jobs:
             compiler_log="$PWD/compiler-cache.log"
             package_options=(-s --holdver)
           fi
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            # GitHub can replace a pull request's merge commit while this runs, and
+            # a fresh clone no longer has the old one. Use the commit checked out.
+            sudo -u builder bash "$GITHUB_WORKSPACE/scripts/seed-linux-package-source.sh" \
+              "$GITHUB_WORKSPACE" "$PWD/vibepollo" "$CLONE_URL" "$COMMIT"
+            package_options+=(--holdver)
+          fi
           sudo -u builder env \
             CCACHE_DIR="$CCACHE_DIR" \
             CCACHE_MAXSIZE="$CCACHE_MAXSIZE" \

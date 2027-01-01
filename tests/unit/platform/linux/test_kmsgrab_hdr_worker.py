@@ -27,6 +27,7 @@ PRELUDE = r'''
 #include "src/platform/linux/kmsgrab_hdr.h"
 #include "src/platform/linux/session_backend.h"
 #include "src/capture_recovery.h"
+#include "src/host_cursor_visibility.h"
 #include "src/input_geometry_policy.h"
 #include <algorithm>
 #include <cassert>
@@ -38,6 +39,7 @@ PRELUDE = r'''
 #include <thread>
 #include <vector>
 using namespace std::literals;
+std::atomic_bool display_cursor {false};
 struct NullLog { template<class T> NullLog &operator<<(const T&) { return *this; } };
 #define BOOST_LOG(x) NullLog{}
 #define KITTY_WHILE_LOOP(x,y,...) { x; while(y) { __VA_ARGS__ } }
@@ -239,7 +241,6 @@ namespace video {
     safe::mail_raw_t::event_t<input::touch_port_t> touch_port_events;
   };
   struct capture_pacing_context_t {};
-  bool display_cursor=false;
   std::shared_ptr<safe::queue_t<capture_ctx_t>> test_queue;
   config_t test_config;
   struct observed_selection_t { bool hdr; unsigned luminance; };
@@ -318,6 +319,7 @@ namespace video {
     std::vector<sync_session_t> synced_sessions;
     synced_sessions.push_back(std::move(*make_synced_session(disp,encoder,*img,*synced_session_ctxs.front())));
     const auto ec=platf::capture_e::ok;
+    bool capture_cursor = host_cursor_visibility::visible();
     while (test_queue->running()) {
       auto push_captured_image_callback=[&](std::shared_ptr<platf::img_t>&& frame,bool captured) {
         if (captured) { ++probe::deliveries; probe::on_frame(); }

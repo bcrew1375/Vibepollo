@@ -5,6 +5,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -55,6 +56,9 @@ namespace audio::policy {
   };
 
   sample_action_e sample_action(sample_status_e status);
+
+  /// Time between tries to open a capture that couldn't be opened or broke.
+  inline constexpr std::chrono::seconds capture_retry_delay {5};
 
   class sample_source_t {
   public:

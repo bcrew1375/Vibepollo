@@ -826,6 +826,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND SUNSHINE_TEST_ENABLE_COMPONENT)
     sunshine_register_component(NAME test_component_linux_audio_sink_status
         TEST_SOURCE unit/test_linux_audio_sink_status.cpp
         LINK_LIBRARIES nlohmann_json::nlohmann_json PkgConfig::AUDIO_STATUS_GIO)
+    sunshine_register_component(NAME test_component_linux_audio_null_sinks
+        TEST_SOURCE unit/test_linux_audio_null_sinks.cpp)
 endif()
 sunshine_register_component(NAME test_component_provider_scan_protocol TEST_SOURCE test_provider_scan_protocol.cpp
     PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/provider_scan_protocol.cpp"

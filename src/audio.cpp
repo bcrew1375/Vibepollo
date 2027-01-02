@@ -397,6 +397,18 @@ namespace audio {
     bool host_audio = config.flags[config_t::HOST_AUDIO];
     bool continuous_audio = config.flags[config_t::CONTINUOUS_AUDIO];
     auto mic = control->microphone(stream.mapping, stream.channelCount, stream.sampleRate, frame_size, continuous_audio, host_audio);
+#ifdef __linux__
+    // The sink can come back, or be created again, while the picture is already streaming.
+    if (!mic) {
+      BOOST_LOG(warning) << "Couldn't start audio capture; the stream has no audio until a retry works"sv;
+      while (!mic && !shutdown_event->view(policy::capture_retry_delay)) {
+        mic = control->microphone(stream.mapping, stream.channelCount, stream.sampleRate, frame_size, continuous_audio, host_audio);
+      }
+      if (mic) {
+        BOOST_LOG(info) << "Audio capture started after retrying"sv;
+      }
+    }
+#endif
     if (!mic) {
       return;
     }
@@ -447,7 +459,16 @@ namespace audio {
           policy_status = policy::sample_status_e::interrupted;
           break;
         case platf::capture_e::error:
+#ifdef __linux__
+          // The sink or the sound server went away. Wait first, so a capture
+          // that opens and fails again doesn't spin.
+          if (shutdown_event->view(policy::capture_retry_delay)) {
+            continue;
+          }
+          policy_status = policy::sample_status_e::reinitialize;
+#else
           policy_status = policy::sample_status_e::error;
+#endif
           break;
       }
       const auto action = policy::sample_action(policy_status);

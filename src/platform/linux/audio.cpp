@@ -3,10 +3,13 @@
  * @brief Definitions for audio control on Linux.
  */
 // standard includes
+#include <array>
 #include <bitset>
 #include <optional>
 #include <sstream>
 #include <thread>
+#include <utility>
+#include <vector>
 
 // lib includes
 #include <boost/regex.hpp>
@@ -19,6 +22,7 @@
 #include "src/config.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
+#include "audio_null_sinks.h"
 #include "audio_sink_status.h"
 #include "src/thread_safe.h"
 
@@ -485,11 +489,8 @@ namespace platf {
       ctx_t ctx;
       std::string requested_sink;
 
-      struct {
-        std::uint32_t stereo = PA_INVALID_INDEX;
-        std::uint32_t surround51 = PA_INVALID_INDEX;
-        std::uint32_t surround71 = PA_INVALID_INDEX;
-      } index;
+      // Only created by the host process, after the configuration is read.
+      null_sinks::set_t null_sinks {config::sunshine.port, {config::audio.sink, config::audio.virtual_sink}};
 
       std::unique_ptr<safe::event_t<ctx_event_e>> events;
       std::unique_ptr<std::function<void(ctx_t::pointer)>> events_cb;
@@ -566,6 +567,10 @@ namespace platf {
           ),
         };
 
+        if (!op) {
+          return PA_INVALID_INDEX;
+        }
+
         alarm->wait();
         return *alarm->status();
       }
@@ -581,6 +586,10 @@ namespace platf {
           pa_context_unload_module(ctx.get(), i, success_cb, alarm.get())
         };
 
+        if (!op) {
+          return -1;
+        }
+
         alarm->wait();
 
         if (*alarm->status()) {
@@ -592,16 +601,11 @@ namespace platf {
       }
 
       std::optional<sink_t> sink_info() override {
-        constexpr auto stereo = "sink-sunshine-stereo";
-        constexpr auto surround51 = "sink-sunshine-surround51";
-        constexpr auto surround71 = "sink-sunshine-surround71";
-
         auto alarm = safe::make_alarm<int>();
 
         sink_t sink;
 
-        // Count of all virtual sinks that are created by us
-        int nullcount = 0;
+        std::vector<null_sinks::listed_t> listed;
 
         cb_t<pa_sink_info *> f = [&](ctx_t::pointer ctx, const pa_sink_info *sink_info, int eol) {
           if (!sink_info) {
@@ -615,20 +619,7 @@ namespace platf {
             return;
           }
 
-          // Ensure Sunshine won't create a sink that already exists.
-          if (!std::strcmp(sink_info->name, stereo)) {
-            index.stereo = sink_info->owner_module;
-
-            ++nullcount;
-          } else if (!std::strcmp(sink_info->name, surround51)) {
-            index.surround51 = sink_info->owner_module;
-
-            ++nullcount;
-          } else if (!std::strcmp(sink_info->name, surround71)) {
-            index.surround71 = sink_info->owner_module;
-
-            ++nullcount;
-          }
+          listed.push_back({sink_info->name, sink_info->owner_module});
         };
 
         op_t op {pa_context_get_sink_info_list(ctx.get(), cb<pa_sink_info *>, &f)};
@@ -648,39 +639,25 @@ namespace platf {
         auto sink_name = get_default_sink_name();
         sink.host = sink_name;
 
-        if (index.stereo == PA_INVALID_INDEX) {
-          index.stereo = load_null(stereo, speaker::map_stereo, sizeof(speaker::map_stereo));
-          if (index.stereo == PA_INVALID_INDEX) {
-            BOOST_LOG(warning) << "Couldn't create virtual sink for stereo: "sv << pa_strerror(pa_context_errno(ctx.get()));
-          } else {
-            ++nullcount;
+        constexpr std::array<std::pair<const std::uint8_t *, int>, null_sinks::count> layouts {{
+          {speaker::map_stereo, sizeof(speaker::map_stereo)},
+          {speaker::map_surround51, sizeof(speaker::map_surround51)},
+          {speaker::map_surround71, sizeof(speaker::map_surround71)},
+        }};
+        const bool complete = null_sinks.ensure(listed, [&](std::size_t i) {
+          const auto module = static_cast<std::uint32_t>(load_null(null_sinks.name(i).c_str(), layouts[i].first, layouts[i].second));
+          if (module == PA_INVALID_INDEX) {
+            BOOST_LOG(warning) << "Couldn't create virtual sink ["sv << null_sinks.name(i) << "]: "sv << pa_strerror(pa_context_errno(ctx.get()));
           }
-        }
-
-        if (index.surround51 == PA_INVALID_INDEX) {
-          index.surround51 = load_null(surround51, speaker::map_surround51, sizeof(speaker::map_surround51));
-          if (index.surround51 == PA_INVALID_INDEX) {
-            BOOST_LOG(warning) << "Couldn't create virtual sink for surround-51: "sv << pa_strerror(pa_context_errno(ctx.get()));
-          } else {
-            ++nullcount;
-          }
-        }
-
-        if (index.surround71 == PA_INVALID_INDEX) {
-          index.surround71 = load_null(surround71, speaker::map_surround71, sizeof(speaker::map_surround71));
-          if (index.surround71 == PA_INVALID_INDEX) {
-            BOOST_LOG(warning) << "Couldn't create virtual sink for surround-71: "sv << pa_strerror(pa_context_errno(ctx.get()));
-          } else {
-            ++nullcount;
-          }
-        }
+          return module;
+        });
 
         if (sink_name.empty()) {
           BOOST_LOG(warning) << "Couldn't find an active default sink. Continuing with virtual audio only."sv;
         }
 
-        if (nullcount == 3) {
-          sink.null = std::make_optional(sink_t::null_t {stereo, surround51, surround71});
+        if (complete) {
+          sink.null = std::make_optional(sink_t::null_t {null_sinks.name(0), null_sinks.name(1), null_sinks.name(2)});
         }
 
         return std::make_optional(std::move(sink));
@@ -703,6 +680,9 @@ namespace platf {
         };
 
         op_t server_op {pa_context_get_server_info(ctx.get(), cb<pa_server_info *>, &server_f)};
+        if (!server_op) {
+          return sink_name;
+        }
         alarm->wait();
         // No need to check status. If it failed just return default name.
         return sink_name;
@@ -733,6 +713,9 @@ namespace platf {
         };
 
         op_t sink_op {pa_context_get_sink_info_by_name(ctx.get(), sink_name.c_str(), cb<pa_sink_info *>, &sink_f)};
+        if (!sink_op) {
+          return monitor_name;
+        }
 
         alarm->wait();
         // No need to check status. If it failed just return default name.
@@ -756,7 +739,20 @@ namespace platf {
           sink_name = get_default_sink_name();
         }
 
-        return ::platf::microphone(mapping, channels, sample_rate, frame_size, get_monitor_name(sink_name));
+        auto monitor_name = get_monitor_name(sink_name);
+        if (monitor_name.empty() && null_sinks.contains(sink_name)) {
+          // Kept for a resumable app, the sink can be removed by something else in the meantime.
+          BOOST_LOG(warning) << "Virtual sink ["sv << sink_name << "] is gone; creating it again"sv;
+          if (sink_info() && !set_sink(sink_name)) {
+            monitor_name = get_monitor_name(sink_name);
+          }
+        }
+        if (monitor_name.empty()) {
+          BOOST_LOG(error) << "Couldn't find audio sink ["sv << sink_name << "] to capture"sv;
+          return nullptr;
+        }
+
+        return ::platf::microphone(mapping, channels, sample_rate, frame_size, std::move(monitor_name));
       }
 
       bool is_sink_available(const std::string &sink) override {
@@ -795,9 +791,9 @@ namespace platf {
       }
 
       ~server_t() override {
-        unload_null(index.stereo);
-        unload_null(index.surround51);
-        unload_null(index.surround71);
+        for (const auto module : null_sinks.modules()) {
+          unload_null(module);
+        }
 
         if (worker.joinable()) {
           pa_context_disconnect(ctx.get());
